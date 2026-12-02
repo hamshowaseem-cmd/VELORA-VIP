@@ -475,8 +475,12 @@ def get_amount(message):
         return
     data = user_steps[message.from_user.id]
     data["amount"] = amount_text
+    if data["kind"] == "deposit":
+        data["step"] = "shamcash_transaction_id"
+        bot.send_message(message.chat.id, "أرسل الآن رقم عملية شام كاش الظاهر في إيصال التحويل. يجب أن تكون الحوالة واردة إلى محفظتنا وبالليرة السورية وبنفس المبلغ.")
+        return
     data["step"] = "confirm_request"
-    kind_ar = "إيداع" if data["kind"] == "deposit" else "سحب"
+    kind_ar = "سحب"
     bonus_line = ""
     if data["kind"] == "deposit":
         bonus = (Decimal(amount_text) * Decimal("0.15")).quantize(Decimal("0.01"))
@@ -500,6 +504,23 @@ def get_amount(message):
         reply_markup=kb
     )
 
+@bot.message_handler(func=lambda m: m.from_user.id in user_steps and user_steps[m.from_user.id].get("step") == "shamcash_transaction_id", content_types=["text"])
+def get_shamcash_transaction_id(message):
+    transaction_id = (message.text or "").strip()
+    if not re.fullmatch(r"[0-9]{4,30}", transaction_id):
+        bot.send_message(message.chat.id, "رقم العملية غير صحيح. أرسله أرقاماً فقط دون مسافات.")
+        return
+    data = user_steps[message.from_user.id]
+    data["transaction_id"] = transaction_id
+    data["step"] = "confirm_request"
+    kb = types.InlineKeyboardMarkup(row_width=2)
+    kb.add(types.InlineKeyboardButton("🔎 تحقق وأرسل الإيداع", callback_data="cashier_submit"), types.InlineKeyboardButton("إلغاء", callback_data="cancel"))
+    bot.send_message(message.chat.id, "راجع بيانات الإيداع:\n"
+        f"اسم اللاعب في الكاشيرة: <code>{safe(data['player_username'])}</code>\n"
+        f"المبلغ: <b>{safe(data['amount'])} ل.س</b>\n"
+        f"رقم العملية: <code>{safe(transaction_id)}</code>\n\n"
+        "سيتم التحقق من الحوالة تلقائياً قبل تسجيل الطلب.", reply_markup=kb)
+
 @bot.callback_query_handler(func=lambda call: call.data == "cashier_submit")
 def submit_cashier_request(call):
     data = user_steps.get(call.from_user.id)
@@ -507,13 +528,32 @@ def submit_cashier_request(call):
         bot.answer_callback_query(call.id, "لا يوجد طلب جاهز للإرسال.", show_alert=True)
         return
     user = call.from_user
+    verified_tx = None
+    account_id = None
+    if data["kind"] == "deposit":
+        try:
+            account_id, verified_tx = verify_shamcash_transaction(data.get("transaction_id", ""), data["amount"])
+        except requests.RequestException:
+            bot.answer_callback_query(call.id, "تعذر الاتصال بخدمة التحقق. حاول لاحقاً.", show_alert=True)
+            return
+        except RuntimeError as exc:
+            bot.answer_callback_query(call.id, "لم يتم قبول الحوالة.", show_alert=True)
+            bot.send_message(call.message.chat.id, f"⚠️ {safe(exc)}")
+            return
     with connect_db() as conn:
+        if verified_tx:
+            try:
+                conn.execute("INSERT INTO shamcash_used_transactions (account_id, transaction_id, created_at) VALUES (?, ?, ?)",
+                    (account_id, str(verified_tx.get("transaction_id")), datetime.now(timezone.utc).isoformat()))
+            except sqlite3.IntegrityError:
+                bot.answer_callback_query(call.id, "رقم العملية مستخدم مسبقاً ولا يمكن احتسابه مرة أخرى.", show_alert=True)
+                return
         cur = conn.execute(
             """INSERT INTO requests
             (user_id, username, player_username, full_name, kind, currency, amount, note, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (user.id, user.username, data["player_username"], user.first_name or "", data["kind"], "CASHIER",
-             data["amount"], "", datetime.now(timezone.utc).isoformat())
+            (user.id, user.username, data["player_username"], user.first_name or "", data["kind"], "SYP" if data["kind"] == "deposit" else "CASHIER",
+             data["amount"], ("تم التحقق من شام كاش؛ رقم العملية " + data["transaction_id"] if verified_tx else ""), datetime.now(timezone.utc).isoformat())
         )
         request_id = cur.lastrowid
     user_steps.pop(user.id, None)
