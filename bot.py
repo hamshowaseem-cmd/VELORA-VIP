@@ -309,8 +309,8 @@ def start(message):
         message.chat.id,
         "أهلاً بك في <b>VELORA-VIP</b> 🌟\n"
         "خدمات كاشيرة VELORA باللغة العربية.\n\n"
-        "لطلب الإيداع أو السحب أدخل اسم اللاعب في الكاشيرة والمبلغ فقط؛ العملة محددة مسبقاً في الكاشيرة. "
-        "لا ينفذ البوت التحويل المالي تلقائياً حالياً.",
+        "للإيداع: أرسل المبلغ بالليرة السورية ثم رقم حوالة شام كاش للتحقق منها. "
+        "بعد التحقق، يبقى تنفيذ إضافة الرصيد داخل كاشيرة iChancy إجراءً منفصلاً لا تنفذه واجهة ShamCash API.",
         reply_markup=main_menu(message.from_user.id)
     )
 
@@ -499,7 +499,7 @@ def new_request(call):
         call.message.chat.id,
         f"💳 <b>طلب {label} عبر كاشيرة VELORA</b>\n"
         "أرسل اسم المستخدم كما يظهر تماماً في الكاشيرة.\n"
-        "بعد ذلك أدخل المبلغ فقط؛ لا حاجة لاختيار العملة لأنها مضبوطة مسبقاً في الكاشيرة.",
+        "في الإيداع أدخل المبلغ بالليرة السورية، ثم رقم حوالة شام كاش. في السحب أدخل المبلغ وفق عملة الكاشيرة.",
         reply_markup=back_menu()
     )
 
@@ -511,7 +511,7 @@ def get_player_username(message):
         return
     user_steps[message.from_user.id]["player_username"] = value
     user_steps[message.from_user.id]["step"] = "amount"
-    bot.send_message(message.chat.id, "أرسل المبلغ بالأرقام فقط، وفق العملة المضبوطة مسبقاً في الكاشيرة.")
+    bot.send_message(message.chat.id, "أرسل المبلغ بالأرقام فقط، بالليرة السورية إذا كان الطلب إيداعاً.")
 
 @bot.message_handler(func=lambda m: m.from_user.id in user_steps and user_steps[m.from_user.id].get("step") == "amount", content_types=["text"])
 def get_amount(message):
