@@ -7,6 +7,7 @@ import string
 import unicodedata
 import sqlite3
 import logging
+import requests
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 
@@ -19,6 +20,9 @@ ADMIN_ID_RAW = (os.getenv("ADMIN_TELEGRAM_ID") or "6012187178").strip()
 DB_PATH = os.getenv("DATABASE_PATH", "velora.db")
 SHAM_CASH_WALLET_CODE = (os.getenv("SHAM_CASH_WALLET_CODE") or "").strip()
 SHAM_CASH_WALLET_NAME = (os.getenv("SHAM_CASH_WALLET_NAME") or "").strip()
+SHAM_CASH_API_TOKEN = (os.getenv("SHAMCASH_API_TOKEN") or "").strip()
+SHAM_CASH_ACCOUNT_ID = (os.getenv("SHAMCASH_ACCOUNT_ID") or "").strip()
+SHAM_CASH_API_BASE = "https://api.shamcash-api.com/v1"
 
 if not TOKEN or ":" not in TOKEN:
     raise RuntimeError("TELEGRAM_BOT_TOKEN غير مضبوط. أضف رمز BotFather الصحيح في إعدادات الاستضافة.")
@@ -56,6 +60,15 @@ def init_db():
         if "player_username" not in columns:
             conn.execute("ALTER TABLE requests ADD COLUMN player_username TEXT NOT NULL DEFAULT ''")
         conn.execute("""
+            CREATE TABLE IF NOT EXISTS shamcash_used_transactions (
+                account_id TEXT NOT NULL,
+                transaction_id TEXT NOT NULL,
+                request_id INTEGER,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (account_id, transaction_id)
+            )
+        """)
+        conn.execute("""
             CREATE TABLE IF NOT EXISTS player_registrations (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER NOT NULL,
@@ -68,6 +81,44 @@ def init_db():
             )
         """)
 
+
+def shamcash_get(path, params=None):
+    if not SHAM_CASH_API_TOKEN:
+        raise RuntimeError('إعداد SHAMCASH_API_TOKEN غير موجود في الاستضافة.')
+    response = requests.get(f'{SHAM_CASH_API_BASE}{path}', headers={'Authorization': f'Bearer {SHAM_CASH_API_TOKEN}', 'Accept': 'application/json'}, params=params or {}, timeout=20)
+    try:
+        payload = response.json()
+    except ValueError:
+        raise RuntimeError('خدمة التحقق أعادت استجابة غير مفهومة.')
+    if response.status_code >= 400 or payload.get('status') != 'success':
+        code = payload.get('code', 'API_ERROR')
+        if code in ('AUTH_INVALID', 'AUTH_MISSING'): raise RuntimeError('مفتاح ShamCash API غير صالح أو غير مضبوط.')
+        if code == 'SUBSCRIPTION_UNAVAILABLE': raise RuntimeError('اشتراك أو تجربة حساب ShamCash API غير مفعّلة.')
+        if code == 'RATE_LIMIT_EXCEEDED': raise RuntimeError('طلبات التحقق كثيرة حالياً. حاول بعد قليل.')
+        raise RuntimeError(f'تعذر التحقق من الحوالة ({code}).')
+    return payload.get('data') or {}
+
+def verify_shamcash_transaction(transaction_id, expected_amount):
+    if not re.fullmatch(r'[0-9]{4,30}', transaction_id): raise RuntimeError('رقم العملية يجب أن يحتوي على أرقام فقط.')
+    accounts_data = shamcash_get('/accounts')
+    accounts = accounts_data if isinstance(accounts_data, list) else accounts_data.get('accounts', [])
+    account_id = SHAM_CASH_ACCOUNT_ID
+    if not account_id:
+        if len(accounts) != 1: raise RuntimeError('يجب ضبط SHAMCASH_ACCOUNT_ID في الاستضافة إذا كان لديك أكثر من حساب مرتبط.')
+        account_id = str(accounts[0].get('id') or '')
+    if not account_id: raise RuntimeError('لم يتم العثور على حساب ShamCash مرتبط.')
+    data = shamcash_get('/transactions', {'account_id': account_id, 'transaction_ids': transaction_id, 'limit': 10})
+    transactions = data.get('transactions', []) if isinstance(data, dict) else []
+    match = next((tx for tx in transactions if str(tx.get('transaction_id', '')) == transaction_id), None)
+    if not match: raise RuntimeError('لم نعثر على حوالة واردة بهذا الرقم في حساب الاستقبال.')
+    if str(match.get('direction', '')).lower() != 'incoming': raise RuntimeError('هذه العملية ليست حوالة واردة إلى محفظتنا.')
+    if str(match.get('currency', '')).upper() != 'SYP': raise RuntimeError('الحوالة ليست بالليرة السورية.')
+    try:
+        received, expected = Decimal(str(match.get('amount'))), Decimal(str(expected_amount))
+    except (InvalidOperation, TypeError):
+        raise RuntimeError('تعذر قراءة مبلغ الحوالة.')
+    if received != expected: raise RuntimeError(f'مبلغ الحوالة ({format(received, "f")} ل.س) لا يطابق المبلغ المطلوب.')
+    return account_id, match
 
 def make_player_username(first_name, conn):
     # تحويل مبسط للاسم العربي إلى أحرف لاتينية ثم إضافة اللاحقة المطلوبة.
