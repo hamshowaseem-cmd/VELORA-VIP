@@ -42,15 +42,19 @@ def init_db():
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER NOT NULL,
                 username TEXT,
+                player_username TEXT NOT NULL DEFAULT '',
                 full_name TEXT,
                 kind TEXT NOT NULL,
-                currency TEXT NOT NULL,
+                currency TEXT NOT NULL DEFAULT 'CASHIER',
                 amount TEXT NOT NULL,
                 note TEXT DEFAULT '',
                 status TEXT NOT NULL DEFAULT 'pending',
                 created_at TEXT NOT NULL
             )
         """)
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(requests)").fetchall()}
+        if "player_username" not in columns:
+            conn.execute("ALTER TABLE requests ADD COLUMN player_username TEXT NOT NULL DEFAULT ''")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS player_registrations (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -142,15 +146,6 @@ def back_menu():
     kb.add(types.InlineKeyboardButton("⬅️ القائمة الرئيسية", callback_data="home"))
     return kb
 
-def currency_menu():
-    kb = types.InlineKeyboardMarkup(row_width=1)
-    kb.add(
-        types.InlineKeyboardButton("💵 الدولار الأمريكي USD", callback_data="currency:USD"),
-        types.InlineKeyboardButton("🇸🇾 الليرة السورية SYP", callback_data="currency:SYP"),
-        types.InlineKeyboardButton("إلغاء", callback_data="cancel")
-    )
-    return kb
-
 def safe(value):
     return html.escape(str(value or ""))
 
@@ -218,11 +213,11 @@ def admin_actions(call):
         bot.send_message(call.message.chat.id, "💳 <b>الطلبات المالية المعلقة</b>")
         for row in rows:
             kind = "إيداع" if row["kind"] == "deposit" else "سحب"
-            currency = "دولار" if row["currency"] == "USD" else "ليرة سورية"
             text = (
                 f"طلب #{row['id']} — {kind}\n"
+                f"اللاعب في الكاشيرة: <code>{safe(row['player_username'])}</code>\n"
                 f"العميل: {safe(row['full_name'])}\n"
-                f"المبلغ: {safe(row['amount'])} {currency}\n"
+                f"المبلغ: {safe(row['amount'])} (وفق عملة الكاشيرة المضبوطة مسبقاً)\n"
                 f"ملاحظة: {safe(row['note']) if row['note'] else 'لا توجد'}\n"
                 "الموافقة هنا تغيّر حالة الطلب فقط ولا تحوّل الأموال."
             )
@@ -262,8 +257,9 @@ def start(message):
     bot.send_message(
         message.chat.id,
         "أهلاً بك في <b>VELORA-VIP</b> 🌟\n"
-        "خدمات طلبات الكاشيرة باللغة العربية.\n\n"
-        "اختر الخدمة المطلوبة. جميع الطلبات تبقى قيد المراجعة، ولا تعتبر الموافقة داخل البوت إثباتاً لتحويل مالي.",
+        "خدمات كاشيرة VELORA باللغة العربية.\n\n"
+        "لطلب الإيداع أو السحب أدخل اسم اللاعب في الكاشيرة والمبلغ فقط؛ العملة محددة مسبقاً في الكاشيرة. "
+        "لا ينفذ البوت التحويل المالي تلقائياً حالياً.",
         reply_markup=main_menu(message.from_user.id)
     )
 
@@ -430,40 +426,29 @@ def decide_player_registration(call):
 @bot.callback_query_handler(func=lambda call: call.data.startswith("new:"))
 def new_request(call):
     kind = call.data.split(":", 1)[1]
-    user_steps[call.from_user.id] = {"kind": kind}
+    if kind not in ("deposit", "withdraw"):
+        bot.answer_callback_query(call.id, "طلب غير صالح.", show_alert=True)
+        return
+    user_steps[call.from_user.id] = {"kind": kind, "step": "player_username"}
     bot.answer_callback_query(call.id)
     label = "الإيداع" if kind == "deposit" else "السحب"
-    if kind == "deposit":
-        if SHAM_CASH_WALLET_CODE:
-            owner_line = f"\nاسم المستفيد: <b>{safe(SHAM_CASH_WALLET_NAME)}</b>" if SHAM_CASH_WALLET_NAME else ""
-            bot.send_message(
-                call.message.chat.id,
-                "💳 <b>بيانات الإيداع عبر شام كاش</b>\n"
-                f"كود المحفظة: <code>{safe(SHAM_CASH_WALLET_CODE)}</code>"
-                f"{owner_line}\n\n"
-                "يمكنك نسخ الكود بالضغط عليه مطولاً. أرسل التحويل بعد التأكد من صحة بيانات المستفيد، ثم أكمل طلب الإيداع.\n"
-                "لا ترسل كلمة مرور أو رمز تحقق.",
-                reply_markup=back_menu()
-            )
-        else:
-            bot.send_message(
-                call.message.chat.id,
-                "💳 لم تُضبط بيانات شام كاش بعد. تواصل مع الإدارة قبل إجراء أي تحويل.",
-                reply_markup=back_menu()
-            )
-    bot.send_message(call.message.chat.id, f"اختر عملة طلب {label}:", reply_markup=currency_menu())
+    bot.send_message(
+        call.message.chat.id,
+        f"💳 <b>طلب {label} عبر كاشيرة VELORA</b>\n"
+        "أرسل اسم المستخدم كما يظهر تماماً في الكاشيرة.\n"
+        "بعد ذلك أدخل المبلغ فقط؛ لا حاجة لاختيار العملة لأنها مضبوطة مسبقاً في الكاشيرة.",
+        reply_markup=back_menu()
+    )
 
-@bot.callback_query_handler(func=lambda call: call.data.startswith("currency:"))
-def choose_currency(call):
-    currency = call.data.split(":", 1)[1]
-    data = user_steps.get(call.from_user.id)
-    if not data:
-        bot.answer_callback_query(call.id, "ابدأ طلباً جديداً من القائمة.", show_alert=True)
+@bot.message_handler(func=lambda m: m.from_user.id in user_steps and user_steps[m.from_user.id].get("step") == "player_username", content_types=["text"])
+def get_player_username(message):
+    value = (message.text or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{3,32}", value):
+        bot.send_message(message.chat.id, "اسم المستخدم غير صالح. أرسله كما يظهر في الكاشيرة (من 3 إلى 32 حرفاً أو رقماً).")
         return
-    data["currency"] = currency
-    data["step"] = "amount"
-    bot.answer_callback_query(call.id)
-    bot.send_message(call.message.chat.id, f"أرسل المبلغ بالأرقام فقط ({currency}).")
+    user_steps[message.from_user.id]["player_username"] = value
+    user_steps[message.from_user.id]["step"] = "amount"
+    bot.send_message(message.chat.id, "أرسل المبلغ بالأرقام فقط، وفق العملة المضبوطة مسبقاً في الكاشيرة.")
 
 @bot.message_handler(func=lambda m: m.from_user.id in user_steps and user_steps[m.from_user.id].get("step") == "amount", content_types=["text"])
 def get_amount(message):
@@ -484,11 +469,11 @@ def get_amount(message):
         total = Decimal(amount_text) + bonus
         bot.send_message(
             message.chat.id,
-            "🎁 <b>مكافأة التعبئة</b>\n"
-            f"مبلغ التعبئة: <b>{safe(amount_text)} {data['currency']}</b>\n"
-            f"مكافأة 15%: <b>{safe(format(bonus, 'f'))} {data['currency']}</b>\n"
-            f"الإجمالي بعد المكافأة: <b>{safe(format(total, 'f'))} {data['currency']}</b>\n"
-            "لا يوجد حد أدنى. تُراجع العملية أولاً، ولا يُضاف أي رصيد تلقائياً من هذا البوت."
+            "🎁 <b>مكافأة التعبئة التقديرية</b>\n"
+            f"مبلغ التعبئة: <b>{safe(amount_text)}</b>\n"
+            f"مكافأة 15%: <b>{safe(format(bonus, 'f'))}</b>\n"
+            f"الإجمالي بعد المكافأة: <b>{safe(format(total, 'f'))}</b>\n"
+            "تُحتسب المكافأة بعد التحقق والموافقة وفق سياسة الإدارة؛ لا يضيف هذا البوت رصيداً تلقائياً."
         )
     bot.send_message(message.chat.id, "أرسل ملاحظة مختصرة أو رقم مرجع إن وجد، أو أرسل - إذا لا توجد ملاحظة. لا ترسل كلمات مرور أو رموز تحقق.")
 
@@ -507,21 +492,21 @@ def get_note(message):
     with connect_db() as conn:
         cur = conn.execute(
             """INSERT INTO requests
-            (user_id, username, full_name, kind, currency, amount, note, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (user.id, user.username, user.first_name or "", data["kind"], data["currency"],
+            (user_id, username, player_username, full_name, kind, currency, amount, note, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (user.id, user.username, data["player_username"], user.first_name or "", data["kind"], "CASHIER",
              data["amount"], note, datetime.now(timezone.utc).isoformat())
         )
         request_id = cur.lastrowid
     user_steps.pop(user.id, None)
 
     kind_ar = "إيداع" if data["kind"] == "deposit" else "سحب"
-    currency_ar = "دولار أمريكي" if data["currency"] == "USD" else "ليرة سورية"
     bot.send_message(
         message.chat.id,
         f"✅ تم استلام طلبك رقم <b>#{request_id}</b>.\n"
-        f"النوع: {kind_ar}\nالعملة: {currency_ar}\nالمبلغ: {safe(data['amount'])}\n"
-        "الحالة: قيد المراجعة.\nسنرسل لك إشعاراً بعد مراجعة الإدارة.",
+        f"النوع: {kind_ar}\nاسم اللاعب في الكاشيرة: <code>{safe(data['player_username'])}</code>\n"
+        f"المبلغ: {safe(data['amount'])} (عملة الكاشيرة المحددة مسبقاً)\n"
+        "الحالة: قيد المراجعة. هذا إشعار باستلام الطلب وليس تأكيداً لتنفيذ التحويل.",
         reply_markup=main_menu()
     )
 
@@ -536,10 +521,10 @@ def get_note(message):
         f"العميل: {safe(user.first_name)}\n"
         f"Telegram ID: <code>{user.id}</code>\n"
         f"اسم المستخدم: {safe(username)}\n"
-        f"النوع: {kind_ar}\nالعملة: {currency_ar}\n"
-        f"المبلغ: {safe(data['amount'])}\n"
+        f"النوع: {kind_ar}\nاسم اللاعب في الكاشيرة: <code>{safe(data['player_username'])}</code>\n"
+        f"المبلغ: {safe(data['amount'])} (عملة الكاشيرة المحددة مسبقاً)\n"
         f"ملاحظة: {safe(note) if note else 'لا توجد'}\n\n"
-        "راجع العملية خارج البوت وفق إجراءات iChancy قبل تسجيل قرارك. زر الموافقة يغيّر حالة الطلب فقط ولا ينفذ تحويلاً مالياً."
+        "نفّذ العملية يدوياً في الكاشيرة بعد التحقق من الاسم والمبلغ. زر الموافقة هنا يسجل القرار فقط ولا ينفذ تحويلاً مالياً."
     )
     try:
         bot.send_message(ADMIN_ID, admin_text, reply_markup=admin_kb)
@@ -593,7 +578,7 @@ def my_requests(call):
     for row in rows:
         kind = "إيداع" if row["kind"] == "deposit" else "سحب"
         status = {"pending": "قيد المراجعة", "approved": "مقبول", "rejected": "مرفوض"}.get(row["status"], row["status"])
-        lines.append(f"#{row['id']} — {kind} — {safe(row['amount'])} {row['currency']} — {status}")
+        lines.append(f"#{row['id']} — {kind} — {safe(row['amount'])} — {status}")
     bot.send_message(call.message.chat.id, "\n".join(lines), reply_markup=back_menu())
 
 @bot.callback_query_handler(func=lambda call: call.data == "contact")
