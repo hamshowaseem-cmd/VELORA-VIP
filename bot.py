@@ -470,9 +470,9 @@ def get_amount(message):
         bonus = (Decimal(amount_text) * Decimal("0.15")).quantize(Decimal("0.01"))
         total = Decimal(amount_text) + bonus
         bonus_line = (
-            "\\n🎁 مكافأة 15% تقديرية: " + safe(format(bonus, "f")) +
-            "\\nالإجمالي بعد المكافأة: " + safe(format(total, "f")) +
-            "\\nتُحتسب بعد التحقق وفق سياسة الإدارة."
+            "\n🎁 مكافأة 15% تقديرية: " + safe(format(bonus, "f")) +
+            "\nالإجمالي بعد المكافأة: " + safe(format(total, "f")) +
+            "\nتُحتسب بعد التحقق وفق سياسة الإدارة."
         )
     kb = types.InlineKeyboardMarkup(row_width=2)
     kb.add(
@@ -481,10 +481,10 @@ def get_amount(message):
     )
     bot.send_message(
         message.chat.id,
-        f"راجع طلب {kind_ar}:\\n"
-        f"اسم المستخدم في الكاشيرة: <code>{safe(data['player_username'])}</code>\\n"
+        f"راجع طلب {kind_ar}:\n"
+        f"اسم المستخدم في الكاشيرة: <code>{safe(data['player_username'])}</code>\n"
         f"المبلغ: <b>{safe(amount_text)}</b> (عملة الكاشيرة المحددة مسبقاً)"
-        f"{bonus_line}\\n\\nهل تؤكد إرسال الطلب؟",
+        f"{bonus_line}\n\nهل تؤكد إرسال الطلب؟",
         reply_markup=kb
     )
 
@@ -509,9 +509,9 @@ def submit_cashier_request(call):
     bot.answer_callback_query(call.id, "تم إرسال الطلب.")
     bot.send_message(
         call.message.chat.id,
-        f"✅ تم استلام طلبك رقم <b>#{request_id}</b>.\\n"
-        f"النوع: {kind_ar}\\nاسم اللاعب في الكاشيرة: <code>{safe(data['player_username'])}</code>\\n"
-        f"المبلغ: {safe(data['amount'])} (عملة الكاشيرة المحددة مسبقاً)\\n"
+        f"✅ تم استلام طلبك رقم <b>#{request_id}</b>.\n"
+        f"النوع: {kind_ar}\nاسم اللاعب في الكاشيرة: <code>{safe(data['player_username'])}</code>\n"
+        f"المبلغ: {safe(data['amount'])} (عملة الكاشيرة المحددة مسبقاً)\n"
         "الحالة: قيد المراجعة. هذا إشعار باستلام الطلب وليس تأكيداً لتنفيذ التحويل.",
         reply_markup=main_menu()
     )
@@ -522,12 +522,12 @@ def submit_cashier_request(call):
     )
     tg_name = ("@" + user.username) if user.username else "غير متوفر"
     admin_text = (
-        f"🔔 <b>طلب جديد #{request_id}</b>\\n"
-        f"العميل: {safe(user.first_name)}\\n"
-        f"Telegram ID: <code>{user.id}</code>\\n"
-        f"اسم تيليغرام: {safe(tg_name)}\\n"
-        f"النوع: {kind_ar}\\nاسم اللاعب في الكاشيرة: <code>{safe(data['player_username'])}</code>\\n"
-        f"المبلغ: {safe(data['amount'])} (عملة الكاشيرة المحددة مسبقاً)\\n\\n"
+        f"🔔 <b>طلب جديد #{request_id}</b>\n"
+        f"العميل: {safe(user.first_name)}\n"
+        f"Telegram ID: <code>{user.id}</code>\n"
+        f"اسم تيليغرام: {safe(tg_name)}\n"
+        f"النوع: {kind_ar}\nاسم اللاعب في الكاشيرة: <code>{safe(data['player_username'])}</code>\n"
+        f"المبلغ: {safe(data['amount'])} (عملة الكاشيرة المحددة مسبقاً)\n\n"
         "نفّذ العملية يدوياً في الكاشيرة، ثم اضغط «تسجيل إتمام العملية». هذا الزر يسجل الحالة فقط ولا ينفذ التحويل."
     )
     try:
