@@ -461,70 +461,74 @@ def get_amount(message):
     except (InvalidOperation, ValueError):
         bot.send_message(message.chat.id, "المبلغ غير صحيح. أرسل رقماً أكبر من صفر، مثل 25 أو 25.50.")
         return
-    user_steps[message.from_user.id]["amount"] = amount_text
-    user_steps[message.from_user.id]["step"] = "note"
     data = user_steps[message.from_user.id]
-    if data.get("kind") == "deposit":
+    data["amount"] = amount_text
+    data["step"] = "confirm_request"
+    kind_ar = "إيداع" if data["kind"] == "deposit" else "سحب"
+    bonus_line = ""
+    if data["kind"] == "deposit":
         bonus = (Decimal(amount_text) * Decimal("0.15")).quantize(Decimal("0.01"))
         total = Decimal(amount_text) + bonus
-        bot.send_message(
-            message.chat.id,
-            "🎁 <b>مكافأة التعبئة التقديرية</b>\n"
-            f"مبلغ التعبئة: <b>{safe(amount_text)}</b>\n"
-            f"مكافأة 15%: <b>{safe(format(bonus, 'f'))}</b>\n"
-            f"الإجمالي بعد المكافأة: <b>{safe(format(total, 'f'))}</b>\n"
-            "تُحتسب المكافأة بعد التحقق والموافقة وفق سياسة الإدارة؛ لا يضيف هذا البوت رصيداً تلقائياً."
+        bonus_line = (
+            "\\n🎁 مكافأة 15% تقديرية: " + safe(format(bonus, "f")) +
+            "\\nالإجمالي بعد المكافأة: " + safe(format(total, "f")) +
+            "\\nتُحتسب بعد التحقق وفق سياسة الإدارة."
         )
-    bot.send_message(message.chat.id, "أرسل ملاحظة مختصرة أو رقم مرجع إن وجد، أو أرسل - إذا لا توجد ملاحظة. لا ترسل كلمات مرور أو رموز تحقق.")
+    kb = types.InlineKeyboardMarkup(row_width=2)
+    kb.add(
+        types.InlineKeyboardButton("✅ تأكيد إرسال الطلب", callback_data="cashier_submit"),
+        types.InlineKeyboardButton("إلغاء", callback_data="cancel")
+    )
+    bot.send_message(
+        message.chat.id,
+        f"راجع طلب {kind_ar}:\\n"
+        f"اسم المستخدم في الكاشيرة: <code>{safe(data['player_username'])}</code>\\n"
+        f"المبلغ: <b>{safe(amount_text)}</b> (عملة الكاشيرة المحددة مسبقاً)"
+        f"{bonus_line}\\n\\nهل تؤكد إرسال الطلب؟",
+        reply_markup=kb
+    )
 
-@bot.message_handler(func=lambda m: m.from_user.id in user_steps and user_steps[m.from_user.id].get("step") == "note", content_types=["text"])
-def get_note(message):
-    data = user_steps.get(message.from_user.id)
-    if not data:
+@bot.callback_query_handler(func=lambda call: call.data == "cashier_submit")
+def submit_cashier_request(call):
+    data = user_steps.get(call.from_user.id)
+    if not data or data.get("step") != "confirm_request":
+        bot.answer_callback_query(call.id, "لا يوجد طلب جاهز للإرسال.", show_alert=True)
         return
-    note = (message.text or "").strip()
-    if len(note) > 400:
-        bot.send_message(message.chat.id, "الملاحظة طويلة. أرسل 400 حرف أو أقل.")
-        return
-    if note == "-":
-        note = ""
-    user = message.from_user
+    user = call.from_user
     with connect_db() as conn:
         cur = conn.execute(
             """INSERT INTO requests
             (user_id, username, player_username, full_name, kind, currency, amount, note, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (user.id, user.username, data["player_username"], user.first_name or "", data["kind"], "CASHIER",
-             data["amount"], note, datetime.now(timezone.utc).isoformat())
+             data["amount"], "", datetime.now(timezone.utc).isoformat())
         )
         request_id = cur.lastrowid
     user_steps.pop(user.id, None)
-
     kind_ar = "إيداع" if data["kind"] == "deposit" else "سحب"
+    bot.answer_callback_query(call.id, "تم إرسال الطلب.")
     bot.send_message(
-        message.chat.id,
-        f"✅ تم استلام طلبك رقم <b>#{request_id}</b>.\n"
-        f"النوع: {kind_ar}\nاسم اللاعب في الكاشيرة: <code>{safe(data['player_username'])}</code>\n"
-        f"المبلغ: {safe(data['amount'])} (عملة الكاشيرة المحددة مسبقاً)\n"
+        call.message.chat.id,
+        f"✅ تم استلام طلبك رقم <b>#{request_id}</b>.\\n"
+        f"النوع: {kind_ar}\\nاسم اللاعب في الكاشيرة: <code>{safe(data['player_username'])}</code>\\n"
+        f"المبلغ: {safe(data['amount'])} (عملة الكاشيرة المحددة مسبقاً)\\n"
         "الحالة: قيد المراجعة. هذا إشعار باستلام الطلب وليس تأكيداً لتنفيذ التحويل.",
         reply_markup=main_menu()
     )
-
     admin_kb = types.InlineKeyboardMarkup(row_width=2)
     admin_kb.add(
-        types.InlineKeyboardButton("✅ موافقة على الطلب", callback_data=f"decision:approved:{request_id}"),
+        types.InlineKeyboardButton("✅ تسجيل إتمام العملية", callback_data=f"decision:approved:{request_id}"),
         types.InlineKeyboardButton("❌ رفض الطلب", callback_data=f"decision:rejected:{request_id}")
     )
-    username = ("@" + user.username) if user.username else "غير متوفر"
+    tg_name = ("@" + user.username) if user.username else "غير متوفر"
     admin_text = (
-        f"🔔 <b>طلب جديد #{request_id}</b>\n"
-        f"العميل: {safe(user.first_name)}\n"
-        f"Telegram ID: <code>{user.id}</code>\n"
-        f"اسم المستخدم: {safe(username)}\n"
-        f"النوع: {kind_ar}\nاسم اللاعب في الكاشيرة: <code>{safe(data['player_username'])}</code>\n"
-        f"المبلغ: {safe(data['amount'])} (عملة الكاشيرة المحددة مسبقاً)\n"
-        f"ملاحظة: {safe(note) if note else 'لا توجد'}\n\n"
-        "نفّذ العملية يدوياً في الكاشيرة بعد التحقق من الاسم والمبلغ. زر الموافقة هنا يسجل القرار فقط ولا ينفذ تحويلاً مالياً."
+        f"🔔 <b>طلب جديد #{request_id}</b>\\n"
+        f"العميل: {safe(user.first_name)}\\n"
+        f"Telegram ID: <code>{user.id}</code>\\n"
+        f"اسم تيليغرام: {safe(tg_name)}\\n"
+        f"النوع: {kind_ar}\\nاسم اللاعب في الكاشيرة: <code>{safe(data['player_username'])}</code>\\n"
+        f"المبلغ: {safe(data['amount'])} (عملة الكاشيرة المحددة مسبقاً)\\n\\n"
+        "نفّذ العملية يدوياً في الكاشيرة، ثم اضغط «تسجيل إتمام العملية». هذا الزر يسجل الحالة فقط ولا ينفذ التحويل."
     )
     try:
         bot.send_message(ADMIN_ID, admin_text, reply_markup=admin_kb)
