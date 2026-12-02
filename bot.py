@@ -509,14 +509,6 @@ def choose_shamcash(call):
         return
     data["step"] = "player_username"
     bot.answer_callback_query(call.id, "تم اختيار شام كاش.")
-    if SHAM_CASH_WALLET_CODE:
-        wallet_message = "💰 <b>بيانات الإيداع عبر شام كاش</b>\\n"
-        if SHAM_CASH_WALLET_NAME:
-            wallet_message += f"اسم صاحب المحفظة: <b>{safe(SHAM_CASH_WALLET_NAME)}</b>\\n"
-        wallet_message += f"كود/عنوان المحفظة: <code>{safe(SHAM_CASH_WALLET_CODE)}</code>\\n\\n"
-        bot.send_message(call.message.chat.id, wallet_message)
-    else:
-        bot.send_message(call.message.chat.id, "⚠️ بيانات محفظة شام كاش غير مضبوطة حالياً. يرجى التواصل مع الإدارة.")
     bot.send_message(
         call.message.chat.id,
         "أرسل اسم المستخدم كما يظهر تماماً في كاشيرة iChancy."
@@ -576,7 +568,15 @@ def get_amount(message):
     data["amount"] = amount_text
     if data["kind"] == "deposit":
         data["step"] = "shamcash_transaction_id"
-        bot.send_message(message.chat.id, "أرسل الآن رقم عملية شام كاش الظاهر في إيصال التحويل. يجب أن تكون الحوالة واردة إلى محفظتنا وبالليرة السورية وبنفس المبلغ.")
+        if SHAM_CASH_WALLET_CODE:
+            wallet_message = "💰 <b>بيانات الإيداع عبر شام كاش</b>\\n"
+            if SHAM_CASH_WALLET_NAME:
+                wallet_message += f"اسم صاحب المحفظة: <b>{safe(SHAM_CASH_WALLET_NAME)}</b>\\n"
+            wallet_message += f"كود/عنوان المحفظة: <code>{safe(SHAM_CASH_WALLET_CODE)}</code>\\n\\n"
+            bot.send_message(message.chat.id, wallet_message)
+        else:
+            bot.send_message(message.chat.id, "⚠️ بيانات محفظة شام كاش غير مضبوطة حالياً. يرجى التواصل مع الإدارة.")
+        bot.send_message(message.chat.id, "بعد تحويل المبلغ، أرسل رقم عملية شام كاش الظاهر في إيصال التحويل. يجب أن تكون الحوالة واردة إلى محفظتنا وبالليرة السورية وبنفس المبلغ.")
         return
     data["step"] = "confirm_request"
     kind_ar = "سحب"
