@@ -376,8 +376,7 @@ def player_register(call):
     bot.send_message(
         call.message.chat.id,
         "👤 <b>طلب التسجيل في VELORA VIP</b>\n"
-        "سيُنشئ البوت اسم مستخدم بصيغة الاسم_velora ويعطيك كلمة المرور الموحدة المعتمدة. "
-        "ستستخدمهما بنفسك عند التسجيل في موقع iChancy الرسمي.\n\n"
+        "سيُنشئ البوت اسم مستخدم بصيغة الاسم_velora. لن نطلب اسم العائلة.\n\n"
         "أرسل الاسم الأول:"
     )
 
@@ -387,19 +386,47 @@ def player_first_name(message):
     if not value or len(value) > 60:
         bot.send_message(message.chat.id, "الاسم الأول غير صالح. أرسله بطول لا يتجاوز 60 حرفاً.")
         return
-    user_steps[message.from_user.id]["first_name"] = value
-    user_steps[message.from_user.id]["step"] = "player_last_name"
-    bot.send_message(message.chat.id, "أرسل اسم العائلة:")
-
-@bot.message_handler(func=lambda m: m.from_user.id in user_steps and user_steps[m.from_user.id].get("step") == "player_last_name", content_types=["text"])
-def player_last_name(message):
-    value = (message.text or "").strip()
-    if not value or len(value) > 60:
-        bot.send_message(message.chat.id, "اسم العائلة غير صالح. أرسله بطول لا يتجاوز 60 حرفاً.")
-        return
-    user_steps[message.from_user.id]["last_name"] = value
-    user_steps[message.from_user.id]["step"] = "player_confirm_details"
     data = user_steps[message.from_user.id]
+    data["first_name"] = value
+    with connect_db() as conn:
+        desired_username = make_player_username(data["first_name"], conn)
+        cur = conn.execute(
+            """INSERT INTO player_registrations
+            (user_id, telegram_username, first_name, last_name, desired_username, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)""",
+            (message.from_user.id, message.from_user.username, data["first_name"], "", desired_username,
+             datetime.now(timezone.utc).isoformat())
+        )
+        registration_id = cur.lastrowid
+    password = make_player_password()
+    user_steps.pop(message.from_user.id, None)
+    bot.send_message(
+        message.chat.id,
+        f"✅ <b>جهزنا بيانات التسجيل رقم #{registration_id}</b>\n"
+        f"الاسم الأول: {safe(data['first_name'])}\n"
+        f"اسم المستخدم: <code>{safe(desired_username)}</code>\n"
+        f"كلمة المرور: <code>{safe(password)}</code>\n\n"
+        "احفظ كلمة المرور ولا تشاركها مع أحد. افتح موقع iChancy الرسمي وسجّل بنفسك بهذه البيانات. "
+        "هذا البوت لا ينشئ الحساب داخل iChancy ولا يتحقق من قبول الاسم هناك.",
+        reply_markup=registration_menu()
+    )
+    admin_kb = types.InlineKeyboardMarkup(row_width=2)
+    admin_kb.add(
+        types.InlineKeyboardButton("✅ قبول الطلب", callback_data=f"player_decision:approved:{registration_id}"),
+        types.InlineKeyboardButton("❌ رفض الطلب", callback_data=f"player_decision:rejected:{registration_id}")
+    )
+    tg_name = ("@" + message.from_user.username) if message.from_user.username else "غير متوفر"
+    admin_text = (
+        f"👤 <b>طلب تسجيل لاعب جديد #{registration_id}</b>\n"
+        f"الاسم الأول: {safe(data['first_name'])}\n"
+        f"اسم المستخدم المقترح: <code>{safe(desired_username)}</code>\n"
+        f"Telegram: {safe(tg_name)} — ID: <code>{message.from_user.id}</code>\n\n"
+        "اللاعب يُكمل التسجيل بنفسه في موقع iChancy. لا تُرسل كلمة المرور إلى الإدارة."
+    )
+    try:
+        bot.send_message(ADMIN_ID, admin_text, reply_markup=admin_kb)
+    except Exception:
+        logging.exception("Could not notify admin about player registration")
     user = message.from_user
     with connect_db() as conn:
         desired_username = make_player_username(data["first_name"], conn)
@@ -474,6 +501,27 @@ def decide_player_registration(call):
     bot.answer_callback_query(call.id, "تم حفظ القرار.")
     bot.send_message(call.message.chat.id, f"تم تحديث طلب التسجيل #{registration_id}.")
 
+@bot.callback_query_handler(func=lambda call: call.data == "payment:shamcash")
+def choose_shamcash(call):
+    data = user_steps.get(call.from_user.id)
+    if not data or data.get("step") != "payment_method" or data.get("kind") != "deposit":
+        bot.answer_callback_query(call.id, "ابدأ طلب إيداع جديد أولاً.", show_alert=True)
+        return
+    data["step"] = "player_username"
+    bot.answer_callback_query(call.id, "تم اختيار شام كاش.")
+    if SHAM_CASH_WALLET_CODE:
+        wallet_message = "💰 <b>بيانات الإيداع عبر شام كاش</b>\\n"
+        if SHAM_CASH_WALLET_NAME:
+            wallet_message += f"اسم صاحب المحفظة: <b>{safe(SHAM_CASH_WALLET_NAME)}</b>\\n"
+        wallet_message += f"كود/عنوان المحفظة: <code>{safe(SHAM_CASH_WALLET_CODE)}</code>\\n\\n"
+        bot.send_message(call.message.chat.id, wallet_message)
+    else:
+        bot.send_message(call.message.chat.id, "⚠️ بيانات محفظة شام كاش غير مضبوطة حالياً. يرجى التواصل مع الإدارة.")
+    bot.send_message(
+        call.message.chat.id,
+        "أرسل اسم المستخدم كما يظهر تماماً في كاشيرة iChancy."
+    )
+
 @bot.callback_query_handler(func=lambda call: call.data.startswith("new:"))
 def new_request(call):
     kind = call.data.split(":", 1)[1]
@@ -484,24 +532,24 @@ def new_request(call):
     bot.answer_callback_query(call.id)
     label = "الإيداع" if kind == "deposit" else "السحب"
     if kind == "deposit":
-        if SHAM_CASH_WALLET_CODE:
-            wallet_message = "💰 <b>بيانات الإيداع عبر شام كاش</b>\n"
-            if SHAM_CASH_WALLET_NAME:
-                wallet_message += f"اسم صاحب المحفظة: <b>{safe(SHAM_CASH_WALLET_NAME)}</b>\n"
-            wallet_message += f"كود/عنوان المحفظة: <code>{safe(SHAM_CASH_WALLET_CODE)}</code>\n\n"
-            bot.send_message(call.message.chat.id, wallet_message)
-        else:
-            bot.send_message(
-                call.message.chat.id,
-                "⚠️ بيانات محفظة شام كاش غير مضبوطة حالياً. يرجى التواصل مع الإدارة."
-            )
+        user_steps[call.from_user.id] = {"kind": "deposit", "step": "payment_method"}
+        kb = types.InlineKeyboardMarkup(row_width=1)
+        kb.add(types.InlineKeyboardButton("💚 شام كاش — الليرة السورية", callback_data="payment:shamcash"))
+        kb.add(types.InlineKeyboardButton("⬅️ إلغاء", callback_data="cancel"))
+        bot.send_message(
+            call.message.chat.id,
+            "اختر طريقة الإيداع:",
+            reply_markup=kb
+        )
+        return
     bot.send_message(
         call.message.chat.id,
         f"💳 <b>طلب {label} عبر كاشيرة VELORA</b>\n"
         "أرسل اسم المستخدم كما يظهر تماماً في الكاشيرة.\n"
-        "في الإيداع أدخل المبلغ بالليرة السورية، ثم رقم حوالة شام كاش. في السحب أدخل المبلغ وفق عملة الكاشيرة.",
+        "أرسل المبلغ وفق عملة الكاشيرة.",
         reply_markup=back_menu()
     )
+    user_steps[call.from_user.id] = {"kind": "withdraw", "step": "player_username"}
 
 @bot.message_handler(func=lambda m: m.from_user.id in user_steps and user_steps[m.from_user.id].get("step") == "player_username", content_types=["text"])
 def get_player_username(message):
