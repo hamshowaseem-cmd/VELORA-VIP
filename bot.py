@@ -614,8 +614,9 @@ def submit_cashier_request(call):
         call.message.chat.id,
         f"✅ تم استلام طلبك رقم <b>#{request_id}</b>.\n"
         f"النوع: {kind_ar}\nاسم اللاعب في الكاشيرة: <code>{safe(data['player_username'])}</code>\n"
-        f"المبلغ: {safe(data['amount'])} (عملة الكاشيرة المحددة مسبقاً)\n"
-        "الحالة: قيد المراجعة. هذا إشعار باستلام الطلب وليس تأكيداً لتنفيذ التحويل.",
+        f"المبلغ: {safe(data['amount'])} ({'ل.س' if verified_tx else 'عملة الكاشيرة المحددة مسبقاً'})\n"
+        + (f"تم التحقق من حوالة شام كاش رقم <code>{safe(data['transaction_id'])}</code>.\n" if verified_tx else "")
+        + ("تم التحقق من الحوالة، لكن إضافة الرصيد إلى حساب iChancy تتطلب تنفيذ التحويل من الكاشيرة." if verified_tx else "الحالة: قيد المراجعة. هذا إشعار باستلام الطلب وليس تأكيداً لتنفيذ التحويل."),
         reply_markup=main_menu()
     )
     admin_kb = types.InlineKeyboardMarkup(row_width=2)
@@ -630,8 +631,10 @@ def submit_cashier_request(call):
         f"Telegram ID: <code>{user.id}</code>\n"
         f"اسم تيليغرام: {safe(tg_name)}\n"
         f"النوع: {kind_ar}\nاسم اللاعب في الكاشيرة: <code>{safe(data['player_username'])}</code>\n"
-        f"المبلغ: {safe(data['amount'])} (عملة الكاشيرة المحددة مسبقاً)\n\n"
-        "نفّذ العملية يدوياً في الكاشيرة، ثم اضغط «تسجيل إتمام العملية». هذا الزر يسجل الحالة فقط ولا ينفذ التحويل."
+        f"المبلغ: {safe(data['amount'])} ({'ل.س' if verified_tx else 'عملة الكاشيرة المحددة مسبقاً'})\n"
+        + (f"حوالة شام كاش مؤكدة: <code>{safe(data['transaction_id'])}</code>\n" if verified_tx else "")
+        + (f"المكافأة 15%: {format((Decimal(data['amount']) * Decimal('0.15')).quantize(Decimal('0.01')), 'f')} ل.س\nالإجمالي المطلوب إدخاله في الكاشيرة: {format((Decimal(data['amount']) * Decimal('1.15')).quantize(Decimal('0.01')), 'f')} ل.س\n" if verified_tx else "")
+        + "\nنفّذ إضافة الرصيد داخل كاشيرة iChancy؛ التحقق من ShamCash لا ينفذ التحويل داخل iChancy تلقائياً."
     )
     try:
         bot.send_message(ADMIN_ID, admin_text, reply_markup=admin_kb)
