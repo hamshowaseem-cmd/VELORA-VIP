@@ -434,10 +434,10 @@ def new_request(call):
     label = "الإيداع" if kind == "deposit" else "السحب"
     if kind == "deposit":
         if SHAM_CASH_WALLET_CODE:
-            wallet_message = "💰 <b>بيانات الإيداع عبر شام كاش</b>\\n"
+            wallet_message = "💰 <b>بيانات الإيداع عبر شام كاش</b>\n"
             if SHAM_CASH_WALLET_NAME:
-                wallet_message += f"اسم صاحب المحفظة: <b>{safe(SHAM_CASH_WALLET_NAME)}</b>\\n"
-            wallet_message += f"كود/عنوان المحفظة: <code>{safe(SHAM_CASH_WALLET_CODE)}</code>\\n\\n"
+                wallet_message += f"اسم صاحب المحفظة: <b>{safe(SHAM_CASH_WALLET_NAME)}</b>\n"
+            wallet_message += f"كود/عنوان المحفظة: <code>{safe(SHAM_CASH_WALLET_CODE)}</code>\n\n"
             bot.send_message(call.message.chat.id, wallet_message)
         else:
             bot.send_message(
@@ -446,7 +446,7 @@ def new_request(call):
             )
     bot.send_message(
         call.message.chat.id,
-        f"💳 <b>طلب {label} عبر كاشيرة VELORA</b>\\n"
+        f"💳 <b>طلب {label} عبر كاشيرة VELORA</b>\n"
         "أرسل اسم المستخدم كما يظهر تماماً في الكاشيرة.\n"
         "بعد ذلك أدخل المبلغ فقط؛ لا حاجة لاختيار العملة لأنها مضبوطة مسبقاً في الكاشيرة.",
         reply_markup=back_menu()
